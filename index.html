@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Borderline — alternate-history map editor</title>
+<meta name="claude:search" content="Borderline is an alternate-history world map editor. You click countries to paint them, borrow another era's borders for a country, overlay a reference image and export PNGs. Dark interface with an Equal Earth world map; similar to historical map-making tools.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -82,6 +83,7 @@
       <input type="search" id="borrowSearch" placeholder="Search countries…">
       <div id="borrowList" class="list"></div>
       <label class="check"><input type="checkbox" id="borrowCut" checked> Cut the shape out of existing territories</label>
+      <label class="check" id="borrowSelRow" hidden><input type="checkbox" id="borrowOnlySel"> <span>Only cut from the selected territory: <b id="borrowSelName"></b></span></label>
       <label class="check"><input type="checkbox" id="borrowCurrent" checked> Use the current paint colour</label>
       <button id="borrowAdd" class="primary" disabled>Add to map</button>
       <p class="muted" id="borrowHint"></p>
@@ -106,8 +108,15 @@
   </aside>
 </div>
 
+<dialog id="confirmDlg">
+  <form method="dialog" novalidate>
+    <p id="confirmMsg"></p>
+    <div class="btnrow"><button value="no">Cancel</button><button id="confirmYes" value="yes" class="primary">Continue</button></div>
+  </form>
+</dialog>
+
 <dialog id="exportDlg">
-  <form method="dialog">
+  <form method="dialog" novalidate>
     <h2>Export PNG</h2>
     <label class="field">Framing
       <select id="exFrame">
@@ -122,7 +131,8 @@
         <option value="2.051">Globe layout (400 × 195)</option>
       </select>
     </label>
-    <label class="field">Width (px) <input type="number" id="exWidth" value="4724" min="400" max="12000" step="100"></label>
+    <label class="field">Width (px) <input type="number" id="exWidth" value="4724" min="400" max="10000" step="1"></label>
+    <label class="field">Border thickness (× on-screen) <input type="number" id="exLine" value="0.5" min="0" max="5" step="0.05"></label>
     <label class="check"><input type="checkbox" id="exTransparent" checked> Transparent outside the globe</label>
     <label class="check"><input type="checkbox" id="exRef"> Include reference image</label>
     <div class="btnrow">

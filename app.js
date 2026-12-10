@@ -30,6 +30,7 @@
   let candidate = null; // borrow preview {name, geom}
   let undoStack = [], redoStack = [];
   let version = 0;
+  let dirty_ = false; // unsaved edits exist (survives restore, unlike the undo stack)
 
   // ---------- geometry helpers ----------
   const pathCache = new WeakMap();
@@ -60,9 +61,9 @@
   const spherePath = (() => { const p = new Path2D(); d3.geoPath(proj, p)({ type: 'Sphere' }); return p; })();
 
   // ---------- batching for fast drawing ----------
-  let batchVersion = -1, fillBatches = new Map(), strokeAll = null;
+  let batchVersion = -1, fillBatches = new Map(), strokeAll = null, hasOverlay = false;
   function rebuildBatches() {
-    fillBatches = new Map(); strokeAll = new Path2D();
+    fillBatches = new Map(); strokeAll = new Path2D(); hasOverlay = S.territories.some((t) => t.overlay);
     for (const t of S.territories) {
       const key = t.color || '';
       if (!fillBatches.has(key)) fillBatches.set(key, new Path2D());
@@ -93,12 +94,20 @@
     c.translate(t.x, t.y); c.scale(t.k, t.k);
     if (st.seaOn) { c.fillStyle = st.sea; c.fill(spherePath); }
     if (S.ref && !S.ref.above && opt.showRef) drawRef(c);
-    c.globalAlpha = st.fillOp;
-    for (const [key, p] of fillBatches) { c.fillStyle = key || st.land; c.fill(p); }
-    c.globalAlpha = 1;
-    if (st.bw > 0) {
-      c.lineWidth = st.bw / t.k * (opt.lineScale || 1); c.strokeStyle = st.bc; c.lineJoin = 'round';
-      c.stroke(strokeAll);
+    c.lineWidth = st.bw / t.k * (opt.lineScale || 1); c.strokeStyle = st.bc; c.lineJoin = 'round';
+    if (!hasOverlay) {
+      // fast path: one fill per colour, one stroke for everything
+      c.globalAlpha = st.fillOp;
+      for (const [key, p] of fillBatches) { c.fillStyle = key || st.land; c.fill(p); }
+      c.globalAlpha = 1;
+      if (st.bw > 0) c.stroke(strokeAll);
+    } else {
+      // overlays (shapes added without cutting) must hide what is underneath, so draw in stacking order
+      for (const tr of S.territories) {
+        const p = pathFor(tr.geom);
+        c.globalAlpha = st.fillOp; c.fillStyle = tr.color || st.land; c.fill(p); c.globalAlpha = 1;
+        if (st.bw > 0) c.stroke(p);
+      }
     }
     if (S.ref && S.ref.above && opt.showRef) drawRef(c);
     if (opt.ui) {
@@ -114,7 +123,7 @@
         c.fillStyle = '#e0a93b66'; c.fill(p);
         c.setLineDash([6 / t.k, 4 / t.k]); c.lineWidth = 2 / t.k; c.strokeStyle = '#ffd98a'; c.stroke(p); c.setLineDash([]);
       }
-      if (!st.seaOn || true) { c.lineWidth = 1 / t.k; c.strokeStyle = '#ffffff22'; c.stroke(spherePath); }
+      c.lineWidth = 1 / t.k; c.strokeStyle = '#ffffff22'; c.stroke(spherePath);
     }
     c.restore();
   }
@@ -171,7 +180,7 @@
   function redo() { if (!redoStack.length) return; undoStack.push(snap()); restore(redoStack.pop()); updateHistoryButtons(); }
   function updateHistoryButtons() { $('#undo').disabled = !undoStack.length; $('#redo').disabled = !redoStack.length; }
   let saveTimer = null;
-  function touched() { version++; requestDraw(); clearTimeout(saveTimer); saveTimer = setTimeout(autosave, 1200); }
+  function touched() { dirty_ = true; version++; requestDraw(); clearTimeout(saveTimer); saveTimer = setTimeout(autosave, 1200); }
 
   // ---------- toast ----------
   let toastTimer;
@@ -258,6 +267,9 @@
   const selList = () => S.territories.filter((t) => selected.has(t.id));
   function refreshInspector() {
     const list = selList();
+    $('#borrowSelRow').hidden = list.length === 0;
+    $('#borrowSelName').textContent = list.length === 1 ? list[0].name : list.length + ' territories';
+    if (!list.length) $('#borrowOnlySel').checked = false;
     $('#inspEmpty').hidden = list.length > 0; $('#inspBody').hidden = list.length === 0;
     if (!list.length) return;
     const one = list.length === 1;
@@ -309,17 +321,32 @@
     $('#bc').value = st.bc; $('#landColor').value = st.land; $('#seaColor').value = st.sea; $('#seaOn').checked = st.seaOn;
   }
 
+  // ---------- in-page confirm (window.confirm is blocked in some browsers/frames) ----------
+  function confirmBox(msg) {
+    return new Promise((resolve) => {
+      const d = $('#confirmDlg'); $('#confirmMsg').textContent = msg;
+      const done = (v) => { d.close(); resolve(v); };
+      $('#confirmYes').onclick = (e) => { e.preventDefault(); done(true); };
+      d.oncancel = () => resolve(false);
+      d.onclose = () => resolve(false);
+      d.querySelector('button[value=no]').onclick = (e) => { e.preventDefault(); done(false); };
+      d.showModal();
+    });
+  }
+
   // ---------- eras / base map ----------
   const eraKeys = () => Object.keys(window.ERAS);
   function fillEraSelect(sel_) { sel_.innerHTML = ''; eraKeys().forEach((k) => { const o = document.createElement('option'); o.value = k; o.textContent = window.ERAS[k].label; sel_.appendChild(o); }); }
   function loadBase(key) {
     S.era = key;
     S.territories = window.ERAS[key].features.map((f) => ({ id: S.nextId++, name: f.n, color: null, geom: f.g }));
-    selected.clear(); undoStack = []; redoStack = []; updateHistoryButtons(); touched(); refreshInspector();
+    selected.clear(); undoStack = []; redoStack = []; updateHistoryButtons(); touched(); dirty_ = false; refreshInspector();
   }
-  $('#baseEra').onchange = (e) => {
-    if (undoStack.length && !confirm('Switching the base map discards your edits (Save first if you want to keep them). Continue?')) { e.target.value = S.era; return; }
-    loadBase(e.target.value);
+  $('#baseEra').onchange = async (e) => {
+    const want = e.target.value;
+    if (dirty_ && !(await confirmBox('Switching the base map discards your edits (Save first if you want to keep them). Continue?'))) { e.target.value = S.era; return; }
+    candidate = null; borrowPick = -1; $('#borrowAdd').disabled = true;
+    loadBase(want); renderBorrowList();
   };
 
   // ---------- borrow borders ----------
@@ -360,15 +387,16 @@
         pushHistory();
         if (cut) {
           const cb = bboxOf(cand.geom); const out = [];
+          const onlySel = $('#borrowOnlySel').checked && selected.size > 0;
           for (const t of S.territories) {
-            if (!overlap(bboxOf(t.geom), cb)) { out.push(t); continue; }
+            if ((onlySel && !selected.has(t.id)) || !overlap(bboxOf(t.geom), cb)) { out.push(t); continue; }
             const d = polygonClipping.difference(t.geom.coordinates, cand.geom.coordinates);
             if (d.length) out.push({ ...t, geom: mp(d) });
           }
           S.territories = out;
         }
         const era = window.ERAS[$('#borrowEra').value].label;
-        const nt = { id: S.nextId++, name: `${cand.name} (${era})`, color: col, geom: cand.geom };
+        const nt = { id: S.nextId++, name: `${cand.name} (${era})`, color: col, geom: cand.geom, overlay: !cut || ($('#borrowOnlySel').checked && selected.size > 0) };
         S.territories.push(nt);
         candidate = null; borrowPick = -1; $('#borrowAdd').disabled = true; $('#borrowHint').textContent = '';
         selected.clear(); selected.add(nt.id); touched(); refreshInspector(); renderBorrowList(); toast('Added ' + cand.name);
@@ -406,15 +434,21 @@
   }
 
   // ---------- save / open / autosave ----------
-  function serialize() { return { v: 1, era: S.era, nextId: S.nextId, style: S.style, color, territories: S.territories.map((t) => ({ id: t.id, name: t.name, color: t.color, geom: t.geom })) }; }
+  function serialize() { return { v: 1, era: S.era, nextId: S.nextId, style: S.style, color, territories: S.territories.map((t) => ({ id: t.id, name: t.name, color: t.color, geom: t.geom, overlay: !!t.overlay })) }; }
   function applyProject(d) {
     S.era = d.era; S.nextId = d.nextId; Object.assign(S.style, d.style);
-    S.territories = d.territories.map((t) => ({ id: t.id, name: t.name, color: t.color, geom: t.geom }));
+    S.territories = d.territories.map((t) => ({ id: t.id, name: t.name, color: t.color, geom: t.geom, overlay: !!t.overlay }));
     if (d.color) setColor(d.color);
-    selected.clear(); undoStack = []; redoStack = []; updateHistoryButtons(); syncStyleUi(); $('#baseEra').value = S.era; touched(); refreshInspector();
+    selected.clear(); undoStack = []; redoStack = []; updateHistoryButtons(); syncStyleUi(); $('#baseEra').value = S.era; touched();
+    dirty_ = S.territories.some((t) => t.color || t.overlay) || S.territories.length !== window.ERAS[S.era].features.length;
+    refreshInspector();
   }
-  function autosave() { try { localStorage.setItem('borderline-autosave', JSON.stringify(serialize())); } catch (e) { /* too big or blocked: ignore */ } }
+  function autosave() {
+    try { localStorage.setItem('borderline-autosave', JSON.stringify(serialize())); }
+    catch (e) { try { localStorage.removeItem('borderline-autosave'); } catch (e2) { /* blocked */ } } // never leave an older save behind that would restore stale state
+  }
   $('#save').onclick = () => {
+    dirty_ = false;
     const blob = new Blob([JSON.stringify(serialize())], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'borderline-project.json'; a.click();
   };
@@ -427,11 +461,12 @@
 
   // ---------- export ----------
   $('#exportBtn').onclick = () => $('#exportDlg').showModal();
-  $('#exGo').onclick = () => setTimeout(doExport, 30);
+  $('#exGo').onclick = (e) => { e.preventDefault(); $('#exportDlg').close(); setTimeout(doExport, 60); };
   function doExport() {
     const frame_ = $('#exFrame').value, aspectSel = $('#exAspect').value;
     const outW = Math.min(10000, Math.max(400, +$('#exWidth').value || 4724));
     const transparent = $('#exTransparent').checked, showRef = $('#exRef').checked;
+    const lineScale = Math.max(0, +$('#exLine').value || 0);
     let outH, t;
     const natural = frame_ === 'view' ? cw / ch : W0 / WORLD_H;
     const aspect = aspectSel === 'keep' ? natural : +aspectSel;
@@ -442,11 +477,11 @@
     if (frame_ === 'view') {
       const s = outW / cw;
       x.translate(outW / 2, outH / 2); x.scale(s, s); x.translate(-cw / 2, -ch / 2);
-      drawWorld(x, T, { ui: false, showRef, lineScale: 1 });
+      drawWorld(x, T, { ui: false, showRef, lineScale });
     } else {
       const k = Math.min(outW / W0, outH / WORLD_H);
       t = { x: (outW - W0 * k) / 2, y: (outH - WORLD_H * k) / 2, k };
-      drawWorld(x, t, { ui: false, showRef, lineScale: 1 });
+      drawWorld(x, t, { ui: false, showRef, lineScale });
     }
     c.toBlob((b) => {
       const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `borderline-${outW}x${outH}.png`; a.click();
