@@ -6,6 +6,13 @@
 <title>Borderline — alternate-history map editor</title>
 <meta name="claude:search" content="Borderline is an alternate-history world map editor. You click countries to paint them, borrow another era's borders for a country, overlay a reference image and export PNGs. Dark interface with an Equal Earth world map; similar to historical map-making tools.">
 <link rel="stylesheet" href="style.css">
+<script>
+/* diagnostics: show load/runtime errors on the page instead of failing silently */
+(function(){var errs=[];function show(){var b=document.getElementById('errbar');if(!b){b=document.createElement('div');b.id='errbar';b.style.cssText='position:fixed;left:0;right:0;top:0;z-index:99999;background:#7a1c1c;color:#fff;padding:8px 12px;font:13px/1.4 system-ui;white-space:pre-wrap';document.body.appendChild(b);}b.textContent='Borderline problem:\n'+errs.join('\n');}
+window.addEventListener('error',function(e){var t=e.target;if(t&&(t.src||t.href)){errs.push('Could not load '+(t.src||t.href));}else{errs.push((e.message||'error')+(e.filename?' ('+e.filename.split('/').pop()+':'+e.lineno+')':''));}if(document.body)show();},true);
+window.addEventListener('load',function(){setTimeout(function(){if(!window.__borderline){errs.push('The editor did not start. Scripts: d3='+(typeof d3)+', polygonClipping='+(typeof polygonClipping)+', eras='+(window.ERAS?Object.keys(window.ERAS).length:0));show();}},1500);});})();
+</script>
+
 </head>
 <body>
 <header class="top">
