@@ -108,6 +108,7 @@ window.addEventListener('load',function(){setTimeout(function(){if(!window.__bor
   <label class="field">Base map
     <select id="baseEra"></select>
   </label>
+  <button id="resetBase" title="Reload the base map from scratch (discards edits)">Reset map</button>
   <div class="spacer"></div>
   <button id="undo" title="Undo (Ctrl+Z)">↶ Undo</button>
   <button id="redo" title="Redo (Ctrl+Shift+Z)">↷ Redo</button>
@@ -343,6 +344,7 @@ window.WATER={lakes:[[1,0,[[[31.49,37.61],[31.52,37.6],[31.53,37.64],[31.58,37.6
   const PALETTE = ['#c0392b','#e74c3c','#e67e22','#f1c40f','#d4ac0d','#a3c14a','#27ae60','#1e8449',
                    '#16a085','#1abc9c','#3498db','#2e6da4','#1f3a93','#5b4bc4','#8e44ad','#c2559a',
                    '#e8a0bf','#8d6e63','#5d4037','#7f8c8d','#34495e','#2c3e50','#f5f5f0','#111111'];
+  const DV = '2026-12-11-colours';   // bump when the built-in map data changes, so old autosaves are not restored over it
   const S = {
     era: '1936',
     nations: [],          // {id, tag, name, color, defColor, notes, src}
@@ -789,6 +791,11 @@ window.WATER={lakes:[[1,0,[[[31.49,37.61],[31.52,37.6],[31.53,37.64],[31.58,37.6
     loadBase(want);
   };
 
+  $('#resetBase').onclick = async () => {
+    if (dirty_ && !(await confirmBox('Reset the map to the base map? This discards your edits (Save first if you want to keep them).'))) return;
+    loadBase($('#baseEra').value);
+  };
+
   // ---------- reference image ----------
   function loadRefFile(file) {
     if (!file) return;
@@ -823,10 +830,10 @@ window.WATER={lakes:[[1,0,[[[31.49,37.61],[31.52,37.6],[31.53,37.64],[31.58,37.6
 
   // ---------- save / open / autosave ----------
   function serialize() {
-    return { v: 2, era: S.era, nextNid: S.nextNid, style: S.style, sel: S.sel, nations: S.nations, owner: Array.from(S.owner) };
+    return { v: 2, dv: DV, era: S.era, nextNid: S.nextNid, style: S.style, sel: S.sel, nations: S.nations, owner: Array.from(S.owner) };
   }
   function applyProject(d) {
-    if (d.v !== 2 || !d.owner || d.owner.length !== nF) throw new Error('not a v2 project');
+    if (d.v !== 2 || (d.dv && d.dv !== DV && d.__auto) || !d.owner || d.owner.length !== nF) throw new Error('not a v2 project');
     S.era = d.era; S.nextNid = d.nextNid; Object.assign(S.style, d.style);
     S.nations = d.nations.map((n) => ({ ...n })); S.owner = Int32Array.from(d.owner); S.sel = d.sel != null && natById(d.sel) ? d.sel : null;
     rebuildMembers(); undoStack = []; redoStack = []; updateHistoryButtons(); syncStyleUi(); $('#baseEra').value = S.era;
@@ -914,7 +921,7 @@ window.WATER={lakes:[[1,0,[[[31.49,37.61],[31.52,37.6],[31.53,37.64],[31.58,37.6
   let restored = false;
   try {
     const raw = localStorage.getItem('borderline-v2-autosave');
-    if (raw) { applyProject(JSON.parse(raw)); restored = true; }
+    if (raw) { const d = JSON.parse(raw); if (d.dv === DV) { applyProject(d); restored = true; } else localStorage.removeItem('borderline-v2-autosave'); }
   } catch (e) { /* ignore */ }
   if (!restored) { $('#baseEra').value = '1936'; loadBase('1936'); }
   updateHistoryButtons();
