@@ -184,6 +184,10 @@ window.addEventListener('load',function(){setTimeout(function(){if(!window.__bor
       <div class="row"><input type="color" id="seaColor" value="#a8c7dc"><span class="muted">Ocean and lakes</span></div>
       <label class="check"><input type="checkbox" id="seaOn" checked> Draw ocean (globe shape)</label>
       <label class="check"><input type="checkbox" id="waterOn" checked> Rivers and lakes</label>
+      <h3>Nation colours</h3>
+      <p class="muted">Recolour nations by selecting them (Nation tab), then save all the colours to a file and send it to me. You can also load a colours file (.json or the .txt lists) to preview it.</p>
+      <div class="btnrow"><button id="colExport">Save colours file</button><button id="colImport">Load colours file</button></div>
+      <input type="file" id="colFile" accept=".json,.txt,text/plain,application/json" hidden>
     </section>
 
     <section class="tabpane" id="pane-ref">
@@ -842,6 +846,24 @@ window.WATER={lakes:[[1,0,[[[31.49,37.61],[31.52,37.6],[31.53,37.64],[31.58,37.6
     const f = e.target.files[0]; if (!f) return;
     try { applyProject(JSON.parse(await f.text())); toast('Project opened'); } catch (err) { toast('That file is not a project from this version of Borderline'); }
     e.target.value = '';
+  };
+
+  // ---------- colours file ----------
+  $('#colExport').onclick = () => {
+    const o = {}; S.nations.forEach((n) => { o[n.name] = n.color; });
+    const blob = new Blob([JSON.stringify({ era: S.era, colors: o }, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `colors_${S.era}_edited.json`; a.click();
+    toast('Colours saved — send me that file');
+  };
+  $('#colImport').onclick = () => $('#colFile').click();
+  $('#colFile').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return; e.target.value = '';
+    const txt = await f.text(), map = new Map();
+    try { const j = JSON.parse(txt); Object.entries(j.colors || j).forEach(([k, v]) => map.set(k.trim(), v)); }
+    catch (err) { txt.split(/\r?\n/).forEach((l) => { const m = l.match(/^\s*([^#].*?)\s*=\s*(#[0-9a-fA-F]{6})\s*$/); if (m) map.set(m[1], m[2]); }); }
+    pushHistory(); let c = 0;
+    S.nations.forEach((n) => { const v = map.get(n.name); if (v && /^#[0-9a-f]{6}$/i.test(v)) { n.color = v; c++; } });
+    touched(); toast(c ? `Applied colours to ${c} nations` : 'No matching nations in that file');
   };
 
   // ---------- export ----------
